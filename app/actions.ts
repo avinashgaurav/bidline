@@ -5,7 +5,7 @@ import { refresh, revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { after } from "next/server";
 import {
-  checkLogin, clearLoginFailures, createUser, endSession, newMcpToken, normaliseEmail, recordLoginAttempt, requireUser, startSession,
+  checkLogin, clearLoginFailures, createUser, endSession, newMcpToken, normaliseEmail, recordLoginAttempt, recordSignupAttempt, requireUser, startSession,
 } from "@/lib/auth";
 import { one, q } from "@/lib/db";
 import { logEvent } from "@/lib/events";
@@ -84,6 +84,9 @@ export async function signupAction(_: FormState, f: FormData): Promise<FormState
   const password = String(f.get("password") ?? "");
   if (!/^\S+@\S+\.\S+$/.test(email)) return { error: "Enter a valid email address." };
   if (password.length < 8) return { error: "Password must be at least 8 characters." };
+  const h = await headers();
+  const ip = h.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim() || null;
+  if (await recordSignupAttempt(ip)) return { error: "Too many new accounts from this network. Try again in an hour." };
   if (await one("select 1 from users where email = $1", [normaliseEmail(email)])) {
     return { error: "An account with that email already exists. Sign in instead." };
   }
