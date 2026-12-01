@@ -210,6 +210,30 @@ export async function recordLoginAttempt(email: string, ip: string | null): Prom
   return (row?.by_email ?? 0) >= MAX_PER_EMAIL || (addr !== "" && (row?.by_ip ?? 0) >= MAX_PER_IP);
 }
 
+/**
+ * Record one sign-up from this address and say whether it is over the limit.
+ * Reuses login_failures with a reserved email key, so no migration is needed;
+ * rows are pruned with the rest after a day. No address means no limit.
+ */
+const SIGNUP_KEY = "~signup";
+const SIGNUP_WINDOW = "1 hour";
+const MAX_SIGNUPS_PER_IP = 5;
+
+export async function recordSignupAttempt(ip: string | null): Promise<boolean> {
+  const addr = (ip ?? "").slice(0, 64);
+  if (!addr) return false;
+  const row = await one<{ n: number }>(
+    `with c as (
+       select count(*)::int as n from login_failures where email = $1 and ip = $2 and at > now() - interval '${SIGNUP_WINDOW}'
+     ), ins as (
+       insert into login_failures (email, ip) select $1, $2 from c where c.n < ${MAX_SIGNUPS_PER_IP} returning 1
+     )
+     select n from c`,
+    [SIGNUP_KEY, addr],
+  );
+  return (row?.n ?? 0) >= MAX_SIGNUPS_PER_IP;
+}
+
 export async function clearLoginFailures(email: string) {
   await q("delete from login_failures where email = $1 or at < now() - interval '1 day'", [normaliseEmail(email).slice(0, 254)]);
 }

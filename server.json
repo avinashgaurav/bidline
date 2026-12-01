@@ -15,9 +15,10 @@
       "url": "https://bidline-app.vercel.app/mcp/{token}",
       "variables": {
         "token": {
-          "description": "Your personal MCP token. Sign up at https://bidline-app.vercel.app, then copy it from Settings.",
+          "description": "Your connector token: the part after /mcp/ in your Claude connector link, starting with bl_. Sign up at https://bidline-app.vercel.app, then copy it from Ask Claude or Settings > Claude. A read-only link works too.",
           "isRequired": true,
-          "isSecret": true
+          "isSecret": true,
+          "placeholder": "bl_..."
         }
       }
     }
