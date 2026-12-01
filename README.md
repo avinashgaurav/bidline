@@ -4,6 +4,8 @@
 
 Live app: **https://bidline-app.vercel.app**
 
+Listed on the [official MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.avinashgaurav/bidline` ([JSON entry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.avinashgaurav/bidline)).
+
 | Read | What it covers |
 |---|---|
 | [Features](docs/FEATURES.md) | Every feature and what it does, in plain words |
@@ -32,6 +34,7 @@ Bidline is the system of record around the buyer's own Claude:
 3. Connect Claude. The next popup walks you through it and confirms "Claude MCP connected" as soon as Claude reaches Bidline. The link is also on the **Ask Claude** page.
    - **Claude on the web or desktop:** Settings, then Connectors, then *Add custom connector*. Name it Bidline, paste the link, add. In a chat, switch Bidline on from the tools menu.
    - **Claude Code:** `claude mcp add --transport http bidline <your link>`
+   - **MCP clients that support registry listings:** search for `io.github.avinashgaurav/bidline` and, when asked for `token`, paste the `bl_...` part after `/mcp/` in your link. A read-only link works too.
 4. Ask Claude, for example:
    - "Use Bidline: read every unread supplier document on my latest enquiry and submit what each one says."
    - "In Bidline, what needs my attention before I can compare these quotes?"
@@ -137,7 +140,7 @@ Every tool accepts an optional `user_request`, the message that led to the call,
 | MCP | `@modelcontextprotocol/sdk`, stateless streamable HTTP at `/mcp/<personal token>`, JSON responses |
 | Data | Neon Postgres (`db/schema.sql`). Raw readings are never overwritten; corrections are a separate layer |
 | Files | Vercel Blob, private store, served only to members who can open the event |
-| Auth | Email and password (scrypt), signed session cookie, sign-in throttling; workspaces with four roles; per-user MCP token that can be replaced, plus an optional read-only token |
+| Auth | Email and password (scrypt), signed session cookie, sign-in throttling, sign-up throttle of 5 attempts per IP per hour; workspaces with four roles; per-user MCP token that can be replaced, plus an optional read-only token |
 | Audit | Every change in one `events` table, hash-chained by a database trigger; edits are refused, gaps and changes show |
 | Hosting | Vercel, functions in iad1 next to the database |
 
@@ -179,6 +182,10 @@ npm run test:mcp      # end-to-end through MCP and the database (needs a running
 - `scripts/mcp-e2e.ts`: a scripted MCP client creates the demo enquiry, submits five suppliers' readings, answers questionnaires, corrects and undoes a price, runs a second read, changes an exchange rate, chases, drafts an award and checks the approval page, then confirms all 150 cells after the round trip. It runs against any deployment set in `BIDLINE_URL` and needs `DATABASE_URL` in `.env.local`.
 
 All demo companies, people and prices are fictional.
+
+## Publishing to the MCP Registry
+
+`server.json` describes the hosted server for the [official MCP Registry](https://registry.modelcontextprotocol.io). To publish a change: run `mcp-publisher login github` as the repo owner, bump `version` in `server.json` (each published version is final, so a change needs a new number), then run `mcp-publisher validate` and `mcp-publisher publish`.
 
 ## License
 
