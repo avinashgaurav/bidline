@@ -19,10 +19,10 @@ export const maxDuration = 60;
  */
 async function handle(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const user = await userByMcpToken(token);
+  const user = token.startsWith("bl_") ? await userByMcpToken(token) : null;
   if (!user) {
     return Response.json(
-      { jsonrpc: "2.0", error: { code: -32001, message: "This Bidline connector link is not valid. Copy a fresh one from the Ask Claude page in Bidline." }, id: null },
+      { jsonrpc: "2.0", error: { code: -32001, message: connectorHelp(req, token) }, id: null },
       { status: 404 },
     );
   }
@@ -38,10 +38,32 @@ async function handle(req: Request, { params }: { params: Promise<{ token: strin
 }
 
 /**
+ * What a caller without a working link is told. A token that is not a
+ * `bl_...` token is usually the MCP Registry's `{token}` placeholder sent
+ * as-is by someone who found the listing before signing up, so they are
+ * told where to get one rather than that their link has gone bad.
+ */
+function connectorHelp(req: Request, token: string): string {
+  const app = appUrlFrom(req);
+  if (!token.startsWith("bl_")) {
+    return `Bidline needs your personal connector link. Sign up free at ${app}/signup, then copy your link (it ends in /mcp/bl_...) from Ask Claude or Settings > Claude.`;
+  }
+  return `This Bidline connector link is not valid. Copy a fresh one from the Ask Claude page in Bidline, or sign up at ${app}/signup if you have no account.`;
+}
+
+/**
  * No server-to-client stream: every answer comes back on its POST. Saying so
  * up front stops a client holding a GET open until the function times out.
+ * Someone opening a placeholder link in a browser gets the sign-up help.
  */
-export function GET() {
+export async function GET(req: Request, { params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  if (!token.startsWith("bl_")) {
+    return new Response(connectorHelp(req, token), {
+      status: 404,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+  }
   return new Response(null, { status: 405, headers: { allow: "POST" } });
 }
 
