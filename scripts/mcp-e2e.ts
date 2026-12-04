@@ -219,6 +219,13 @@ async function main() {
     await call("get_line", { rfx: "RFX-0000-0000", lineNo: 1 }, true);
     const bad = await fetch(`${BASE}/mcp/bl_not_a_real_token`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     check("an invalid token is refused", bad.status === 404);
+    const placeholder = await fetch(`${BASE}/mcp/%7Btoken%7D`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }) });
+    const placeholderBody = await placeholder.text();
+    check("the registry placeholder is told to sign up", placeholder.status === 404 && placeholderBody.includes("/signup"), placeholderBody.slice(0, 120));
+    const placeholderGet = await fetch(`${BASE}/mcp/%7Btoken%7D`);
+    check("a browser on the placeholder gets the sign-up help", placeholderGet.status === 404 && (placeholderGet.headers.get("content-type") ?? "").startsWith("text/plain"));
+    const realGet = await fetch(`${BASE}/mcp/bl_not_a_real_token`);
+    check("GET on a token still answers 405", realGet.status === 405 && realGet.headers.get("allow") === "POST");
   } finally {
     await client.close().catch(() => {});
     if (!process.env.KEEP) await q("delete from users where id = $1", [user.id]);
