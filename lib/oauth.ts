@@ -40,6 +40,7 @@ export function authServerMetadata(app: string) {
     response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
+    authorization_response_iss_parameter_supported: true,
     token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
     scopes_supported: ["bidline"],
     service_documentation: `${app}/docs`,
@@ -57,7 +58,12 @@ export function protectedResourceMetadata(app: string) {
   };
 }
 
-/** Headers that let browser-based MCP clients (such as MCP Inspector) call these endpoints. */
+/**
+ * Headers that let browser-based MCP clients (such as MCP Inspector) call these endpoints.
+ * `*` is safe because these endpoints use bearer tokens only, never cookies, and
+ * credentials are not allowed cross-origin. (The spec's Origin check guards local
+ * servers against DNS rebinding; a hosted server with bearer auth does not need it.)
+ */
 export const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
@@ -90,6 +96,21 @@ export function validRedirectUri(uri: unknown): uri is string {
   return u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
 }
 
+/**
+ * Return addresses that belong to Claude or to this machine. Anything else is
+ * an app Bidline cannot vouch for, and the Allow page says so.
+ */
+export function trustedRedirect(uri: string): boolean {
+  const h = new URL(uri).hostname;
+  return ["localhost", "127.0.0.1", "[::1]"].includes(h) || ["claude.ai", "claude.com"].some((d) => h === d || h.endsWith(`.${d}`));
+}
+
+/** A client's self-chosen name, cleaned of control and direction-changing characters. */
+function cleanName(v: unknown): string {
+  const s = typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim() : "";
+  return s ? s.slice(0, 60) : "An MCP client";
+}
+
 export type RegisterResult =
   | { ok: true; body: Record<string, unknown> }
   | { ok: false; error: string; description: string };
@@ -107,7 +128,10 @@ export async function registerClient(meta: Record<string, unknown>): Promise<Reg
   if (method !== "none" && method !== "client_secret_post" && method !== "client_secret_basic") {
     return { ok: false, error: "invalid_client_metadata", description: "token_endpoint_auth_method must be none, client_secret_post or client_secret_basic." };
   }
-  const name = typeof meta.client_name === "string" && meta.client_name.trim() ? meta.client_name.trim().slice(0, 100) : "An MCP client";
+  const name = cleanName(meta.client_name);
+  // Registrations nobody finished connecting with are cleared after a week.
+  await q(`delete from oauth_clients c where c.created_at < now() - interval '7 days'
+    and not exists (select 1 from oauth_grants g where g.client_id = c.id) and not exists (select 1 from oauth_codes o where o.client_id = c.id)`);
   const id = newId("cli", 12);
   const secret = method === "none" ? null : token("bls_");
   await q("insert into oauth_clients (id, name, redirect_uris, secret_hash) values ($1,$2,$3,$4)", [id, name, JSON.stringify(uris), secret ? sha256(secret) : null]);
@@ -133,8 +157,8 @@ export async function getClient(id: unknown): Promise<OAuthClient | null> {
 
 /** Registration is open, so it is rate limited per address, like sign-ups. */
 export async function recordRegistration(ip: string | null): Promise<boolean> {
-  const addr = (ip ?? "").slice(0, 64);
-  if (!addr) return false;
+  // No trustworthy address: everyone without one shares a single bucket.
+  const addr = (ip ?? "").slice(0, 64) || "unknown";
   const row = await one<{ n: number }>(
     `with c as (
        select count(*)::int as n from login_failures where email = '~oauth-register' and ip = $1 and at > now() - interval '1 hour'
@@ -164,7 +188,7 @@ export type AuthorizeCheck =
   /** The client or redirect URI cannot be trusted: show the error, never redirect. */
   | { ok: false; redirect: null; message: string }
   /** The client is known: send the error back to it. */
-  | { ok: false; redirect: string; message: string };
+  | { ok: false; redirect: string | null; message: string };
 
 type Params = Record<string, string | string[] | undefined>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
@@ -172,12 +196,18 @@ const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v
 export async function checkAuthorize(params: Params, app: string): Promise<AuthorizeCheck> {
   const client = await getClient(first(params.client_id));
   if (!client) return { ok: false, redirect: null, message: "This connection request comes from an app Bidline does not know. Start connecting again from Claude." };
-  const redirect_uri = first(params.redirect_uri) ?? (client.redirect_uris.length === 1 ? client.redirect_uris[0] : null);
+  const redirect_uri = first(params.redirect_uri);
   if (!redirect_uri || !client.redirect_uris.includes(redirect_uri)) {
     return { ok: false, redirect: null, message: "This connection request has a return address Bidline does not recognise, so it was stopped. Start connecting again from Claude." };
   }
   const state = first(params.state);
-  const back = (error: string, description: string) => ({ ok: false as const, redirect: errorRedirect(redirect_uri, error, description, state, app), message: description });
+  // Errors go back to the app only when it is Claude or this machine; otherwise
+  // an open registration would turn this page into a redirect to any site.
+  const back = (error: string, description: string) => ({
+    ok: false as const,
+    redirect: trustedRedirect(redirect_uri) ? errorRedirect(redirect_uri, error, description, state, app) : null,
+    message: description,
+  });
   if (first(params.response_type) !== "code") return back("unsupported_response_type", "Only response_type=code is supported.");
   const challenge = first(params.code_challenge);
   if (!challenge || !/^[A-Za-z0-9_-]{43,128}$/.test(challenge)) return back("invalid_request", "A PKCE code_challenge is required.");
@@ -240,8 +270,12 @@ export async function authenticateClient(form: URLSearchParams, authHeader: stri
     const decoded = Buffer.from(authHeader.slice(6).trim(), "base64").toString();
     const i = decoded.indexOf(":");
     if (i < 0) return null;
-    id = decodeURIComponent(decoded.slice(0, i));
-    secret = decodeURIComponent(decoded.slice(i + 1));
+    try {
+      id = decodeURIComponent(decoded.slice(0, i));
+      secret = decodeURIComponent(decoded.slice(i + 1));
+    } catch {
+      return null;
+    }
   }
   const client = await getClient(id);
   if (!client) return null;
@@ -259,24 +293,16 @@ function pkceMatches(verifier: string, challenge: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-async function mintGrant(clientId: string, userId: string, grantId?: string, oldRefreshHash?: string): Promise<Record<string, unknown>> {
+/** A new grant, with its first access and refresh tokens. */
+async function newGrant(clientId: string, userId: string): Promise<Record<string, unknown>> {
   const access = token("bla_");
   const refresh = token("blr_");
-  if (grantId) {
-    await q(
-      `update oauth_grants set access_hash = $2, refresh_hash = $3, prev_refresh_hash = $4,
-         access_expires_at = now() + make_interval(secs => $5), refresh_expires_at = now() + make_interval(secs => $6)
-       where id = $1`,
-      [grantId, sha256(access), sha256(refresh), oldRefreshHash ?? null, ACCESS_TTL_S, REFRESH_TTL_S],
-    );
-  } else {
-    await q("delete from oauth_grants where refresh_expires_at < now()");
-    await q(
-      `insert into oauth_grants (id, client_id, user_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at)
-       values ($1,$2,$3,$4, now() + make_interval(secs => $5), $6, now() + make_interval(secs => $7))`,
-      [newId("grt", 12), clientId, userId, sha256(access), ACCESS_TTL_S, sha256(refresh), REFRESH_TTL_S],
-    );
-  }
+  await q("delete from oauth_grants where refresh_expires_at < now()");
+  await q(
+    `insert into oauth_grants (id, client_id, user_id, access_hash, access_expires_at, refresh_hash, refresh_expires_at)
+     values ($1,$2,$3,$4, now() + make_interval(secs => $5), $6, now() + make_interval(secs => $7))`,
+    [newId("grt", 12), clientId, userId, sha256(access), ACCESS_TTL_S, sha256(refresh), REFRESH_TTL_S],
+  );
   return { access_token: access, token_type: "Bearer", expires_in: ACCESS_TTL_S, refresh_token: refresh, scope: "bidline" };
 }
 
@@ -290,30 +316,41 @@ export async function exchangeCode(form: URLSearchParams, client: OAuthClient, a
     [sha256(code)],
   );
   if (!row || row.expired || row.client_id !== client.id) return fail("invalid_grant", "The code is not valid. Start connecting again.");
-  const redirect = form.get("redirect_uri");
-  if (redirect !== null && redirect !== row.redirect_uri) return fail("invalid_grant", "redirect_uri does not match the authorization request.");
+  if (form.get("redirect_uri") !== row.redirect_uri) return fail("invalid_grant", "redirect_uri must match the authorization request.");
   if (!pkceMatches(verifier, row.code_challenge)) return fail("invalid_grant", "The code_verifier does not match.");
   const resource = form.get("resource");
   if (resource && !sameResource(resource, app)) return fail("invalid_target", "This server only issues tokens for its own /mcp endpoint.");
-  return { ok: true, body: await mintGrant(client.id, row.user_id) };
+  if (resource && row.resource && resource.replace(/\/+$/, "") !== row.resource.replace(/\/+$/, "")) return fail("invalid_target", "resource must match the authorization request.");
+  return { ok: true, body: await newGrant(client.id, row.user_id) };
 }
 
 export async function refreshGrant(form: URLSearchParams, client: OAuthClient): Promise<TokenResult> {
   const refresh = form.get("refresh_token");
   if (!refresh) return fail("invalid_request", "refresh_token is required.");
   const h = sha256(refresh);
-  const row = await one<{ id: string; client_id: string; user_id: string; expired: boolean }>(
-    "select id, client_id, user_id, refresh_expires_at < now() as expired from oauth_grants where refresh_hash = $1",
-    [h],
+  const access = token("bla_");
+  const next = token("blr_");
+  // One statement swaps the pair, only if this refresh token is still the
+  // current one: two refreshes racing cannot both succeed.
+  const row = await one<{ id: string }>(
+    `update oauth_grants set access_hash = $3, refresh_hash = $4, prev_refresh_hash = $1,
+       access_expires_at = now() + make_interval(secs => $5), refresh_expires_at = now() + make_interval(secs => $6)
+     where refresh_hash = $1 and client_id = $2 and refresh_expires_at > now()
+     returning id`,
+    [h, client.id, sha256(access), sha256(next), ACCESS_TTL_S, REFRESH_TTL_S],
   );
   if (!row) {
     // A refresh token that was already swapped is being used again: someone
-    // may have copied it. End that connection; the person reconnects.
-    await q("delete from oauth_grants where prev_refresh_hash = $1", [h]);
+    // may have copied it. End that connection; the person reconnects. Within
+    // 30 seconds of the swap it is more likely the client's own retry or a
+    // parallel refresh, so that one is only refused.
+    await q(
+      "delete from oauth_grants where prev_refresh_hash = $1 and access_expires_at < now() + make_interval(secs => $2)",
+      [h, ACCESS_TTL_S - 30],
+    );
     return fail("invalid_grant", "The refresh token is not valid. Connect again.");
   }
-  if (row.expired || row.client_id !== client.id) return fail("invalid_grant", "The refresh token is not valid. Connect again.");
-  return { ok: true, body: await mintGrant(client.id, row.user_id, row.id, h) };
+  return { ok: true, body: { access_token: access, token_type: "Bearer", expires_in: ACCESS_TTL_S, refresh_token: next, scope: "bidline" } };
 }
 
 // ---------------------------------------------------------------------------
@@ -355,7 +392,7 @@ export async function disconnectApp(userId: string, grantId: string): Promise<vo
 
 /** Where a person may be sent after signing in: an invite, or back to a Claude connection request. */
 export function safeNext(next: string | null | undefined): string | null {
-  if (!next || next.length > 4000) return null;
+  if (!next || next.length > 8000) return null;
   if (/^\/invite\/[A-Za-z0-9_-]{8,64}$/.test(next)) return next;
   if (/^\/oauth\/authorize\?[^\s\\#]*$/.test(next)) return next;
   return null;

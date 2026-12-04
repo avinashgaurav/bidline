@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck, TriangleAlert } from "lucide-react";
 import { currentUser } from "@/lib/auth";
 import { appUrlFromHeaders } from "@/lib/app-url";
-import { checkAuthorize } from "@/lib/oauth";
+import { checkAuthorize, trustedRedirect } from "@/lib/oauth";
 import { roleLabel } from "@/lib/roles";
 import { SubmitButton } from "@/components/form-bits";
 import { approveConnection, denyConnection, switchAccount } from "./actions";
@@ -33,13 +33,24 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   }
   const user = await currentUser();
   if (!user) redirect(`/login?next=${encodeURIComponent(`/oauth/authorize?${query}`)}`);
-  const { client } = check.req;
+  const { client, redirect_uri } = check.req;
+  const host = new URL(redirect_uri).host;
+  const trusted = trustedRedirect(redirect_uri);
   return (
     <>
-      <h1 className="text-[28px] leading-tight">Connect Claude to Bidline</h1>
-      <p className="mt-2 mb-7 text-[15px] leading-relaxed text-ink-secondary">
-        <span className="font-medium text-foreground">{client.name}</span> wants to work in Bidline as you.
+      <h1 className="text-[28px] leading-tight">Connect an app to Bidline</h1>
+      <p className="mt-2 text-[15px] leading-relaxed text-ink-secondary">
+        An app calling itself <span className="font-medium text-foreground">{client.name}</span> wants to work in Bidline as you.
       </p>
+      <p className="mt-1 mb-7 text-[15px] leading-relaxed text-ink-secondary">
+        After you allow it, your browser goes back to <span className="font-medium text-foreground">{host}</span>.
+      </p>
+      {!trusted ? (
+        <p className="mb-4 flex items-start gap-2.5 rounded-[10px] bg-warning/10 px-3.5 py-3 text-sm leading-relaxed text-foreground">
+          <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" strokeWidth={1.75} />
+          <span>Bidline cannot confirm this app is Claude. Claude connects through claude.ai or claude.com, or through your own computer for Claude Code. If you did not expect {host}, press Cancel.</span>
+        </p>
+      ) : null}
       <div className="grid gap-3 rounded-[10px] bg-card p-4 text-sm leading-relaxed ring-1 ring-border">
         <p className="flex items-start gap-2.5">
           <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />

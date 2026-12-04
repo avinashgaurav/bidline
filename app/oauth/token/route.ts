@@ -14,7 +14,13 @@ export async function POST(req: Request) {
     return Response.json({ error: "invalid_request", error_description: "Send a form-encoded body." }, { status: 400, headers });
   }
   const client = await authenticateClient(form, req.headers.get("authorization"));
-  if (!client) return Response.json({ error: "invalid_client", error_description: "Unknown client or wrong client secret." }, { status: 401, headers });
+  if (!client) {
+    const basic = req.headers.get("authorization")?.toLowerCase().startsWith("basic ");
+    return Response.json(
+      { error: "invalid_client", error_description: "Unknown client or wrong client secret." },
+      { status: 401, headers: basic ? { ...headers, "www-authenticate": 'Basic realm="bidline"' } : headers },
+    );
+  }
   const grant = form.get("grant_type");
   const r =
     grant === "authorization_code" ? await exchangeCode(form, client, appUrlFrom(req))

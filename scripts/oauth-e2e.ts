@@ -80,7 +80,7 @@ async function main() {
     check("signed out, the link goes to login and comes back", /\/login\?next=%2Foauth%2Fauthorize%3F/.test(loc), loc.slice(0, 80));
     const signedIn = await fetch(authUrl, { headers: { cookie: sessionCookie(user.id) } });
     const page = await signedIn.text();
-    check("signed in, the Allow page names the app", signedIn.status === 200 && page.includes("Connect Claude to Bidline") && page.includes("Bidline e2e"));
+    check("signed in, the Allow page names the app", signedIn.status === 200 && page.includes("Connect an app to Bidline") && page.includes("Bidline e2e") && page.includes("localhost:8976") && !page.includes("cannot confirm this app"));
     check("the Allow page cannot be framed", signedIn.headers.get("x-frame-options") === "DENY");
 
     // 3. They press Allow (stood in for here), and Claude finishes connecting.
@@ -109,7 +109,7 @@ async function main() {
     const ok2 = await checkAuthorize({ client_id: info.client_id, redirect_uri: REDIRECT, response_type: "code", code_challenge: c2, code_challenge_method: "S256", state: "s" }, BASE);
     if (!ok2.ok) throw new Error(ok2.message);
     const code2 = new URL(await issueCode(ok2.req, user.id, BASE)).searchParams.get("code")!;
-    const wrong = await fetch(token, form({ grant_type: "authorization_code", code: code2, code_verifier: randomBytes(32).toString("base64url"), client_id: info.client_id }));
+    const wrong = await fetch(token, form({ grant_type: "authorization_code", code: code2, code_verifier: randomBytes(32).toString("base64url"), client_id: info.client_id, redirect_uri: REDIRECT }));
     check("a wrong PKCE verifier is refused", wrong.status === 400);
 
     const r1 = await fetch(token, form({ grant_type: "refresh_token", refresh_token: tokens!.refresh_token!, client_id: info.client_id }));
@@ -117,6 +117,8 @@ async function main() {
     check("a refresh token gives new tokens", r1.ok && t1.refresh_token !== tokens!.refresh_token);
     const oldAccess = await fetch(`${BASE}/mcp`, { method: "POST", headers: { authorization: `Bearer ${tokens!.access_token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     check("the old access token stops working", oldAccess.status === 401 && (oldAccess.headers.get("www-authenticate") ?? "").includes("invalid_token"));
+    // Make the swap a minute old, so the replay is not mistaken for a retry.
+    await q("update oauth_grants set access_expires_at = access_expires_at - interval '60 seconds' where refresh_hash = $1", [createHash("sha256").update(t1.refresh_token!).digest("hex")]);
     const replay = await fetch(token, form({ grant_type: "refresh_token", refresh_token: tokens!.refresh_token!, client_id: info.client_id }));
     check("a refresh token used twice is refused", replay.status === 400);
     const after = await fetch(token, form({ grant_type: "refresh_token", refresh_token: t1.refresh_token!, client_id: info.client_id }));
@@ -124,6 +126,16 @@ async function main() {
 
     const badReg = await fetch(`${BASE}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: ["http://evil.example/cb"] }) });
     check("registration refuses a plain-http redirect off this machine", badReg.status === 400);
+    // An app pretending to be Claude, returning to its own site.
+    const fake = (await (await fetch(`${BASE}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: ["https://evil.example/cb"], token_endpoint_auth_method: "none" }) })).json()) as { client_id: string };
+    const fakeQs = new URLSearchParams({ client_id: fake.client_id, redirect_uri: "https://evil.example/cb", response_type: "code", code_challenge: c2, code_challenge_method: "S256" });
+    const fakePage = await (await fetch(`${BASE}/oauth/authorize?${fakeQs}`, { headers: { cookie: sessionCookie(user.id) } })).text();
+    check("an app that is not Claude is flagged, with where it returns to", fakePage.includes("cannot confirm this app") && fakePage.includes("evil.example"));
+    fakeQs.set("response_type", "token");
+    const fakeErr = await fetch(`${BASE}/oauth/authorize?${fakeQs}`, { redirect: "manual" });
+    check("errors are not bounced to an unverified site", fakeErr.status === 200);
+    await q("delete from oauth_clients where id = $1", [fake.client_id]);
+
     const otherRedirect = await fetch(`${BASE}/oauth/authorize?${new URLSearchParams({ client_id: info.client_id, redirect_uri: "https://evil.example/cb", response_type: "code", code_challenge: c2, code_challenge_method: "S256" })}`, { redirect: "manual", headers: { cookie: sessionCookie(user.id) } });
     check("an unregistered redirect URI is shown an error, never redirected to", otherRedirect.status === 200 && (await otherRedirect.text()).includes("cannot connect"));
 
@@ -131,11 +143,15 @@ async function main() {
     const ok3 = await checkAuthorize({ client_id: info.client_id, redirect_uri: REDIRECT, response_type: "code", code_challenge: c2, code_challenge_method: "S256" }, BASE);
     if (!ok3.ok) throw new Error(ok3.message);
     const code3 = new URL(await issueCode(ok3.req, user.id, BASE)).searchParams.get("code")!;
-    const t3 = (await (await fetch(token, form({ grant_type: "authorization_code", code: code3, code_verifier: v2, client_id: info.client_id }))).json()) as OAuthTokens;
+    const t3 = (await (await fetch(token, form({ grant_type: "authorization_code", code: code3, code_verifier: v2, client_id: info.client_id, redirect_uri: REDIRECT }))).json()) as OAuthTokens;
+    const race = await Promise.all([1, 2].map(() => fetch(token, form({ grant_type: "refresh_token", refresh_token: t3.refresh_token!, client_id: info!.client_id }))));
+    const winners = race.filter((r) => r.ok);
+    check("two refreshes racing: exactly one wins, and the connection survives", winners.length === 1, race.map((r) => r.status).join(","));
+    const t4 = (await winners[0]?.json()) as OAuthTokens | undefined;
     const apps = await listConnectedApps(user.id);
     check("Settings lists the connection", apps.length === 1 && apps[0].name === "Bidline e2e", `${apps.length}`);
     await q("delete from oauth_grants where id = $1", [apps[0].id]);
-    const gone = await fetch(`${BASE}/mcp`, { method: "POST", headers: { authorization: `Bearer ${t3.access_token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const gone = await fetch(`${BASE}/mcp`, { method: "POST", headers: { authorization: `Bearer ${t4?.access_token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     check("after Disconnect its token is refused", gone.status === 401);
 
     // 6. The personal links keep working.
