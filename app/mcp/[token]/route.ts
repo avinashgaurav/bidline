@@ -46,9 +46,9 @@ async function handle(req: Request, { params }: { params: Promise<{ token: strin
 function connectorHelp(req: Request, token: string): string {
   const app = appUrlFrom(req);
   if (!token.startsWith("bl_")) {
-    return `Bidline needs your personal connector link. Sign up free at ${app}/signup, then copy your link (it ends in /mcp/bl_...) from Ask Claude or Settings > Claude.`;
+    return `Bidline needs your personal connector link. Sign up free at ${app}/signup, then copy your link (it ends in /mcp/bl_...) from Ask Claude or Settings > API and Claude.`;
   }
-  return `This Bidline connector link is not valid. Copy a fresh one from the Ask Claude page in Bidline, or sign up at ${app}/signup if you have no account.`;
+  return "This Bidline connector link is not valid. Copy a fresh one from the Ask Claude page in Bidline.";
 }
 
 /**
