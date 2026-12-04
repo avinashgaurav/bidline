@@ -26,6 +26,9 @@ export function ConnectCard({ url, connectedAt, compact = false, bare = false }:
         <code className="min-w-0 flex-1 truncate rounded-lg bg-muted px-3 py-2 text-[14px]">{url}</code>
         <CopyButton text={url} label="Copy link" variant="default" />
       </div>
+      <p className="mt-2 text-[13px] text-ink-secondary">
+        Or add <code className="rounded bg-muted px-1.5 py-0.5">{url.replace(/\/mcp\/[^/]+$/, "/mcp")}</code> instead: Claude opens Bidline for you to sign in, with nothing to copy.
+      </p>
       {!compact ? (
         <ol className="mt-5 grid gap-3 text-sm sm:grid-cols-3">
           <li className="rounded-lg bg-lavender p-4">

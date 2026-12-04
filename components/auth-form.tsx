@@ -43,9 +43,9 @@ export function AuthForm({ mode, defaultEmail, invite, next }: { mode: "login" |
       {mode === "login" ? <p className="-mt-2 text-center text-[13px] text-ink-secondary">Forgot your password? Ask an admin of your workspace to send you a new invite.</p> : null}
       <p className="border-t border-border pt-5 text-center text-sm text-ink-secondary">
         {mode === "login" ? (
-          <>New to Bidline? <Link className="text-primary underline-offset-4 hover:underline" href="/signup">Create an account</Link></>
+          <>New to Bidline? <Link className="text-primary underline-offset-4 hover:underline" href={next ? `/signup?next=${encodeURIComponent(next)}` : "/signup"}>Create an account</Link></>
         ) : (
-          <>Already have an account? <Link className="text-primary underline-offset-4 hover:underline" href="/login">Sign in</Link></>
+          <>Already have an account? <Link className="text-primary underline-offset-4 hover:underline" href={next ? `/login?next=${encodeURIComponent(next)}` : "/login"}>Sign in</Link></>
         )}
       </p>
     </form>

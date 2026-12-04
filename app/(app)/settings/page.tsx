@@ -15,6 +15,9 @@ import { CHANNEL_KINDS, listChannels } from "@/lib/channels";
 import { fileSize, fileTotalsByEvent } from "@/lib/storage";
 import { MAX_UPLOAD_BYTES } from "@/lib/files";
 import { EventFilesList } from "@/components/event-files";
+import { SubmitButton } from "@/components/form-bits";
+import { listConnectedApps } from "@/lib/oauth";
+import { disconnectAppAction } from "@/app/actions";
 
 export const metadata = { title: "Settings · Bidline" };
 export const maxDuration = 60;
@@ -40,13 +43,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const { tab: t } = await searchParams;
   const tabs = [...PERSONAL, ...(admin ? ADMIN : [])];
   const tab = tabs.some(([k]) => k === t) ? t! : "profile";
-  const [me, account, base, channels, files] = await Promise.all([
+  const [me, account, base, channels, files, apps] = await Promise.all([
     one<{ company: string | null; job_title: string | null; followup_days: number; default_approver_name: string | null; default_approver_email: string | null; notify: unknown; mcp_token_ro: string | null; prefs: unknown }>(
       "select company, job_title, followup_days, default_approver_name, default_approver_email, notify, mcp_token_ro, prefs from users where id = $1", [user.id]),
     getEmailAccount(user.id),
     appUrlFromHeaders(),
     admin ? listChannels(user.workspace_id) : Promise.resolve([]),
     tab === "storage" ? fileTotalsByEvent(user.id) : Promise.resolve([]),
+    tab === "claude" ? listConnectedApps(user.id) : Promise.resolve([]),
   ]);
   const fileCount = files.reduce((a, e) => a + e.files, 0);
   const totalBytes = files.reduce((a, e) => a + e.bytes, 0);
@@ -110,6 +114,29 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           {tab === "claude" ? (
             <Section id="claude" title="Your Claude connection" text={`Your private connector link. Claude acts as you, with your role (${roleLabel(user.role)}): a Viewer's Claude can only read. Keep the link private; replace it if it leaks.`}>
               <ConnectCard url={`${base}/mcp/${user.mcp_token}`} connectedAt={user.last_mcp_at} bare />
+            </Section>
+          ) : null}
+          {tab === "claude" ? (
+            <Section title="Connected by browser sign-in" text={`Claude apps you allowed from ${base}/mcp. Each acts as you, with your role. Disconnect one to stop it at once.`}>
+              {apps.length ? (
+                <ul className="divide-y divide-border">
+                  {apps.map((a) => (
+                    <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
+                      <span>
+                        <span className="block font-medium">{a.name}</span>
+                        <span className="block text-[13px] text-ink-secondary">
+                          Allowed {new Date(a.created_at).toLocaleDateString("en-IN", { dateStyle: "medium" })}
+                          {a.last_used_at ? `, last used ${new Date(a.last_used_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}` : ", not used yet"}
+                        </span>
+                      </span>
+                      <form action={disconnectAppAction}>
+                        <input type="hidden" name="grant" value={a.id} />
+                        <SubmitButton size="sm" variant="outline" pendingLabel="Disconnecting...">Disconnect</SubmitButton>
+                      </form>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-ink-secondary">None yet.</p>}
             </Section>
           ) : null}
           {tab === "claude" ? (

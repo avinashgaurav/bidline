@@ -13,6 +13,7 @@
     "db:migrate": "tsx --env-file=.env.local scripts/migrate.ts",
     "test:calc": "tsx scripts/calc-test.ts",
     "test:mcp": "tsx --env-file=.env.local scripts/mcp-e2e.ts",
+    "test:oauth": "tsx --env-file=.env.local scripts/oauth-e2e.ts",
     "check:no-ai": "tsx scripts/no-ai-check.ts",
     "verify": "npm run check:no-ai && npm run types && npm run lint && npm run test:calc"
   },

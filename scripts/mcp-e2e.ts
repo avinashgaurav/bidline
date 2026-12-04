@@ -221,7 +221,7 @@ async function main() {
     check("an invalid token is refused", bad.status === 404);
     const placeholder = await fetch(`${BASE}/mcp/%7Btoken%7D`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }) });
     const placeholderBody = await placeholder.text();
-    check("the registry placeholder is told to sign up", placeholder.status === 404 && placeholderBody.includes("/signup"), placeholderBody.slice(0, 120));
+    check("the registry placeholder is pointed at browser sign-in", placeholder.status === 404 && placeholderBody.includes("/mcp as the Bidline connector URL"), placeholderBody.slice(0, 120));
     const placeholderGet = await fetch(`${BASE}/mcp/%7Btoken%7D`);
     check("a browser on the placeholder gets the sign-up help", placeholderGet.status === 404 && (placeholderGet.headers.get("content-type") ?? "").startsWith("text/plain"));
     const realGet = await fetch(`${BASE}/mcp/bl_not_a_real_token`);
