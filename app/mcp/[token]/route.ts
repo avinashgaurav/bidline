@@ -1,21 +1,15 @@
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { userByMcpToken } from "@/lib/auth";
-import { q } from "@/lib/db";
 import { appUrlFrom } from "@/lib/app-url";
-import { buildServer } from "@/lib/mcp/server";
-import { disabledTools } from "@/lib/team";
+import { serveMcp } from "@/lib/mcp/serve";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * The MCP endpoint Claude connects to: /mcp/<personal token>.
- *
- * Stateless streamable HTTP: a fresh server per request, bound to the user the
- * token belongs to, answering in plain JSON. No session to lose between
- * serverless instances. The token in the path is the credential, which is why
- * the Connect page lets a user regenerate it.
+ * The personal-link MCP endpoint: /mcp/<personal token>. The token in the
+ * path is the credential, which is why the Connect page lets a user
+ * regenerate it. /mcp, without a token, signs in through the browser instead.
  */
 async function handle(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -26,15 +20,7 @@ async function handle(req: Request, { params }: { params: Promise<{ token: strin
       { status: 404 },
     );
   }
-  // Any valid call, including Claude listing the tools when the connector is
-  // added, counts as "connected" for the onboarding check.
-  if (!user.last_mcp_at || Date.now() - new Date(user.last_mcp_at).getTime() > 60_000) {
-    await q("update users set last_mcp_at = now() where id = $1", [user.id]);
-  }
-  const server = buildServer(user, appUrlFrom(req), { disabled: await disabledTools(user.workspace_id) });
-  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-  await server.connect(transport);
-  return transport.handleRequest(req);
+  return serveMcp(req, user);
 }
 
 /**
@@ -46,7 +32,7 @@ async function handle(req: Request, { params }: { params: Promise<{ token: strin
 function connectorHelp(req: Request, token: string): string {
   const app = appUrlFrom(req);
   if (!token.startsWith("bl_")) {
-    return `Bidline needs your personal connector link. Sign up free at ${app}/signup, then copy your link (it ends in /mcp/bl_...) from Ask Claude or Settings > API and Claude.`;
+    return `Use ${app}/mcp as the Bidline connector URL: Claude will open Bidline for you to sign in or create a free account.`;
   }
   return "This Bidline connector link is not valid. Copy a fresh one from the Ask Claude page in Bidline.";
 }

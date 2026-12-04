@@ -591,3 +591,41 @@ create index if not exists rfx_templates_ws_idx on rfx_templates(workspace_id);
 
 -- Each person's display preferences (Settings, Preferences).
 alter table users add column if not exists prefs jsonb not null default '{}'::jsonb;
+
+-- Browser sign-in for Claude (OAuth 2.1 with PKCE). Claude registers itself
+-- (oauth_clients), the person approves it once (oauth_codes, single use), and
+-- Claude then holds an access and refresh token pair (oauth_grants). Only
+-- SHA-256 hashes of codes and tokens are stored.
+create table if not exists oauth_clients (
+  id            text primary key,
+  name          text not null,
+  redirect_uris jsonb not null,
+  secret_hash   text,
+  created_at    timestamptz not null default now()
+);
+
+create table if not exists oauth_codes (
+  code_hash      text primary key,
+  client_id      text not null references oauth_clients(id) on delete cascade,
+  user_id        text not null references users(id) on delete cascade,
+  redirect_uri   text not null,
+  code_challenge text not null,
+  resource       text,
+  expires_at     timestamptz not null,
+  created_at     timestamptz not null default now()
+);
+
+create table if not exists oauth_grants (
+  id                  text primary key,
+  client_id           text not null references oauth_clients(id) on delete cascade,
+  user_id             text not null references users(id) on delete cascade,
+  access_hash         text not null unique,
+  access_expires_at   timestamptz not null,
+  refresh_hash        text not null unique,
+  prev_refresh_hash   text,
+  refresh_expires_at  timestamptz not null,
+  last_used_at        timestamptz,
+  created_at          timestamptz not null default now()
+);
+create index if not exists oauth_grants_user_idx on oauth_grants(user_id);
+create index if not exists oauth_grants_prev_idx on oauth_grants(prev_refresh_hash);

@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth";
 import { one, q } from "@/lib/db";
 import { logEvent } from "@/lib/events";
+import { disconnectApp, safeNext } from "@/lib/oauth";
 import { BadInput, ME_CTE, NotFound, VISIBLE, resolveRfx } from "@/lib/rfx";
 import * as A from "@/lib/actions";
 import * as T from "@/lib/team";
@@ -74,8 +75,7 @@ export async function loginAction(_: FormState, f: FormData): Promise<FormState>
   await startSession(user.id);
   await logEvent({ userId: user.id, actor: "user", kind: "login", summary: `Signed in as ${user.email}.` });
   revalidatePath("/", "layout");
-  const next = str(f, "next");
-  redirect(/^\/invite\/[A-Za-z0-9_-]{8,64}$/.test(next) ? next : "/");
+  redirect(safeNext(str(f, "next")) ?? "/");
 }
 
 export async function signupAction(_: FormState, f: FormData): Promise<FormState> {
@@ -94,7 +94,7 @@ export async function signupAction(_: FormState, f: FormData): Promise<FormState
   await startSession(user.id);
   await logEvent({ userId: user.id, actor: "user", kind: "signup", summary: `Created account ${user.email}.` });
   revalidatePath("/", "layout");
-  redirect("/");
+  redirect(safeNext(str(f, "next")) ?? "/");
 }
 
 export async function logoutAction() {
@@ -108,6 +108,16 @@ export async function regenerateTokenAction(): Promise<FormState> {
   await logEvent({ userId: user.id, actor: "user", kind: "token_regenerated", summary: "Replaced the Claude connector link. The old link no longer works." });
   refresh();
   return { ok: true, message: "New connector link created. Update it in Claude." };
+}
+
+/** End one Claude connection made by browser sign-in. */
+export async function disconnectAppAction(f: FormData) {
+  const user = await requireUser();
+  const id = str(f, "grant");
+  if (!id) return;
+  await disconnectApp(user.id, id);
+  await logEvent({ userId: user.id, actor: "user", kind: "claude_disconnected", summary: "Disconnected a Claude connection made by browser sign-in." });
+  revalidatePath("/settings");
 }
 
 /**

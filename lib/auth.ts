@@ -134,6 +134,11 @@ export async function requireUser(): Promise<User> {
   return user;
 }
 
+/** One person by id, with their current workspace (for Claude connected by browser sign-in). */
+export async function userById(id: string): Promise<User | null> {
+  return withWorkspace(await one<RawUser>(`${USER_SQL} where u.id = $1`, [id]));
+}
+
 export async function userByMcpToken(token: string): Promise<User | null> {
   if (!token || !token.startsWith("bl_")) return null;
   const u = await withWorkspace(await one<RawUser>(`${USER_SQL} where u.mcp_token = $1 or u.mcp_token_ro = $1`, [token]));
