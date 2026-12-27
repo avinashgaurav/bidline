@@ -1,6 +1,10 @@
 # Bidline
 
+[![CI](https://github.com/avinashgaurav/bidline/actions/workflows/ci.yml/badge.svg)](https://github.com/avinashgaurav/bidline/actions/workflows/ci.yml)
+
 **Claude reads the supplier quotes. Bidline does the maths, keeps the record and gets it approved.**
+
+![Bidline architecture](docs/architecture.png)
 
 Live app: **https://bidline-app.vercel.app**
 
@@ -79,8 +83,6 @@ Orientation: `get_started`, `list_rfxs`, `list_open_work`, `get_rfx`. Enquiry: `
 Every tool accepts an optional `user_request`, the message that led to the call, which is kept in the transcript.
 
 ## Architecture
-
-![Bidline architecture](docs/architecture.png)
 
 ### Data flow
 
