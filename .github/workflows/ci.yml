@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: No-AI check
+        run: npm run check:no-ai
+      - name: Typecheck
+        run: npm run types
+      - name: Lint
+        run: npm run lint
+      - name: Calculator test
+        run: npm run test:calc
